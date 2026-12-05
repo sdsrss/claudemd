@@ -137,3 +137,18 @@
 - `bash tests/hooks/hook-budget.test.sh` → memory-index-lines 最坏情况（200 行全超长）0.040 s，预算 3 s 的一半为 1.5 s；数据源区分通过
 - `npm run check` → 第一次 6 个失败（全是新 hook 的登记清单：ARCHITECTURE 套件计数、HOOK-PROTOCOL 提及、共享断言库、事件分类、规则外 section、README 第二处计数），修后退出码 0，"OVERALL: all suites passed"，node 1828 通过 / 0 失败 / 3 跳过（平台相关）
 - `npm run smoke` → SMOKE: 2/2 suite(s) passed
+
+## 发版后效果（2026-12-05 测）
+
+T0 = 0.122.0 第一条日志行 2026-11-26T00:34:11Z，到 2026-12-05 共 9.5 天，五个项目（aizc、claudemd、claude-mem-lite、daagu、code-graph-mcp）。脚本：`tasks/memory-index-write-check-2026-11-25/measure_effect.py`（本地），用法 `python3 -I … 2026-11-26T00:34:11Z`。
+
+| 指标 | 结果 |
+|---|---|
+| `index-line-advisory` 行 | 7 次（claudemd 1、claude-mem-lite 2、aizc 4），全是 Bash 写入，超长 155–171 字符 |
+| 提醒之后 | 7/7 在 3–7 秒内的下一条命令里把那一行改到 150 以内（现存长度 110–143） |
+| T0 后写过、现在还在的索引行 | 21 行，现在超 150 的 1 行（5%）；基线是 10-01 起写的 52 行里 39 行（75%），当时写长了就一直长着 |
+| 唯一的漏网 | daagu 12-01 `sed -i` 往已有行尾追加两个标签，127 → 152 字符；属于上文"已知缺口"（sed 只带半行），不改 |
+
+口径：按 T0 后改过 MEMORY.md 的工具调用（Edit/Write/写入型 Bash）里出现的链接目标，取该行**现在**的长度；只当锚点用、没被改的行（claude-mem-lite 11-28 的 `reference-hook-env-claude-pid.md`，164）已人工核对后排除。
+
+结论：hook 在做它该做的事，提醒都被采纳，代价是每次一条重写命令。不改。
