@@ -706,6 +706,54 @@ sb609 dependabot-window-full
 [[ -z "$SB609_OUT" && "$SB609_ROWS" == "pending-no-baseline:unknown" ]] && echo "PASS: 68 five Dependabot jobs fill the window → no baseline, status unknown" \
   || { echo "FAIL: 68 (want silent + pending-no-baseline:unknown; out: $SB609_OUT; rows: '$SB609_ROWS')"; FAIL=$((FAIL + 1)); }
 
+# Cases 69-72 (2026-12-05 usage analysis): several logged-in gh accounts. The
+# active account got HTTP 404 on the owner's private repo, and the gate failed
+# open on every push there (5 pushes, 11-29..12-05). The hook now retries once
+# as the account named like the remote's owner. Before the fix, 69 and 72 were
+# allowed with a gh-failed row. Own HOME per run and a row-writing session id.
+ACCT="$TMP_HOME/acct"
+ACCT_N=0
+acct_hook() {  # <mock> <remote url...> — sets ACCT_OUT, ACCT_ROWS, ACCT_LOG
+  local mock="$1" h repo ev
+  shift
+  ACCT_N=$((ACCT_N + 1))
+  h="$ACCT/home-$ACCT_N"
+  repo="$ACCT/repo-$ACCT_N"
+  mkdir -p "$h/.claude"
+  f177_repo "$repo" "$@"
+  ev=$(jq -nc --arg d "$repo" '{session_id:"acct",tool_name:"Bash",tool_input:{command:"git push origin main"},cwd:$d}')
+  ACCT_OUT=$(HOME="$h" PATH="$MOCKS/$mock:$PATH" bash "$HOOK" <<<"$ev" 2>&1)
+  ACCT_LOG="$h/.claude/logs/claudemd.jsonl"
+  ACCT_ROWS=$(jq -r 'select(.hook=="ship-baseline") | .event + (if .extra.reason then ":" + .extra.reason else "" end)' \
+    "$ACCT_LOG" 2>/dev/null | tr '\n' ' ')
+  ACCT_ROWS=${ACCT_ROWS% }
+}
+acct_hook account-red "git@github.com:sdsrss/claudemd.git"
+DEC=$(echo "$ACCT_OUT" | jq -r .hookSpecificOutput.permissionDecision 2>/dev/null)
+[[ "$DEC" == "deny" && "$ACCT_ROWS" == "deny" ]] && ! grep -q 'tok-sdsrss' "$ACCT_LOG" 2>/dev/null \
+  && echo "PASS: 69 active account 404s, owner's account sees red CI → deny, token not logged" \
+  || { echo "FAIL: 69 (want deny + deny row, no token in log; out: $ACCT_OUT; rows: '$ACCT_ROWS')"; FAIL=$((FAIL + 1)); }
+acct_hook account-green "git@github.com:sdsrss/claudemd.git"
+[[ -z "$ACCT_OUT" && "$ACCT_ROWS" == "pass" ]] && echo "PASS: 70 owner's account sees green CI → pass, no fail-open row" \
+  || { echo "FAIL: 70 (want silent + pass row; out: $ACCT_OUT; rows: '$ACCT_ROWS')"; FAIL=$((FAIL + 1)); }
+acct_hook account-red "https://github.com/some-org/claudemd.git"
+[[ -z "$ACCT_OUT" && "$ACCT_ROWS" == "fail-open:gh-failed" ]] && echo "PASS: 71 owner is no logged-in account → allowed, gh-failed row as before" \
+  || { echo "FAIL: 71 (want silent + fail-open:gh-failed; out: $ACCT_OUT; rows: '$ACCT_ROWS')"; FAIL=$((FAIL + 1)); }
+# 72: the owner is read from every github.com spelling Case 54 accepts, and a
+# look-alike host is not github.com (no owner, no row).
+C72_BAD=""
+for urls in "https://github.com/sdsrss/claudemd.git" "ssh://git@github.com/sdsrss/claudemd.git" \
+  "https://ci@github.com/sdsrss/claudemd" "git@GitHub.com:sdsrss/claudemd" \
+  "https://gitlab.com/x/y.git https://github.com/sdsrss/claudemd"; do
+  IFS=' ' read -r -a C72_URLS <<<"$urls"
+  acct_hook account-red "${C72_URLS[@]}"
+  [[ "$ACCT_ROWS" == "deny" ]] || C72_BAD+="[$urls → '$ACCT_ROWS'] "
+done
+acct_hook account-red "https://github.com.example.org/sdsrss/claudemd.git"
+[[ -z "$ACCT_OUT" && -z "$ACCT_ROWS" ]] || C72_BAD+="[look-alike host → out '$ACCT_OUT' rows '$ACCT_ROWS'] "
+[[ -z "$C72_BAD" ]] && echo "PASS: 72 owner read from every github.com spelling; look-alike host ignored" \
+  || { echo "FAIL: 72 ($C72_BAD)"; FAIL=$((FAIL + 1)); }
+
 # Total is DERIVED from the assertions in this file rather than hand-written:
 # the literal 35 had to be bumped by hand on every addition, which is the same
 # drift class the 2026-07-27 audit found in memory-read-check.test.sh.

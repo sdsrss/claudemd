@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Two logged-in gh accounts (gh 2.40+): the ACTIVE one cannot see the owner's
+# private repo, so `gh run list` answers HTTP 404, as it did for every push to
+# one project from 2026-11-29. `gh auth token -u sdsrss` prints that account's
+# token; any other name is not logged in. `gh run list` answers only when
+# GH_TOKEN carries the token. The run it then reports is green.
+if [[ "${1:-}" == auth && "${2:-}" == token ]]; then
+  if [[ "${3:-}" == -u && "${4:-}" == sdsrss ]]; then echo tok-sdsrss; exit 0; fi
+  echo "no oauth token found for github.com account ${4:-}" >&2
+  exit 1
+fi
+if [[ "${GH_TOKEN:-}" == tok-sdsrss ]]; then
+  echo '[{"databaseId":2,"status":"completed","conclusion":"success","displayTitle":"ok","url":"https://example/2"}]'
+  exit 0
+fi
+echo 'failed to get runs: HTTP 404: Not Found (https://api.github.com/repos/sdsrss/claudemd/actions/runs)' >&2
+exit 1

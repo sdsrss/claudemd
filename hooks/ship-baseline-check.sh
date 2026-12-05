@@ -209,17 +209,54 @@ fi
 # returns 124 on a timeout on all three of its paths (GNU timeout, gtimeout, its
 # own watchdog), and the command's own status otherwise. Process substitution,
 # not a pipe, so only grep's status decides (see TRIGGER_RE above).
+#
+# Several gh accounts (gh 2.40+ `gh auth login` adds one and makes it active):
+# `gh run list` asks as the ACTIVE account, and a private repo of another
+# logged-in account answers HTTP 404, so the gate failed open on every push to
+# it. Field case 2026-11-29..12-05: a session in one project logged in a second
+# account; the other project's sessions pushed with `export GH_TOKEN="$(gh auth
+# token -u <owner>)"` in the command, which this hook's process never sees, and
+# all 5 of its pushes went through as `gh-failed` with no CI check (CI happened
+# to be green each time). So a failure that is not a timeout is retried once as
+# the account named like the remote's owner, when gh holds a token for one:
+# `gh auth token -u` reads the local store and exits non-zero for an account
+# that is not logged in, and for a gh older than 2.40, which has no `-u`; both
+# leave the old fail-open. An organisation's repo has no such account and also
+# keeps it. Budget: the first call (2 s cap; a 404 returns in about 1 s), the
+# token read (1 s cap; ~30 ms), the retry (2 s cap) stay under the 5 s hooks.json
+# limit. The token goes only into the environment of the retried gh, never
+# into a log row.
 if [[ "$GH_RC" -ne 0 ]]; then
   SB_REMOTES=$(git -C "$SB_DIR" remote -v 2>/dev/null)
   if grep -qiE '[[:space:]]([a-z][a-z0-9+.-]*://([^/@[:space:]]*@)?|([^/@:[:space:]]*@)?)github\.com([/:]|[[:space:]]|$)' \
     < <(printf '%s\n' "$SB_REMOTES" 2>/dev/null); then
+    if [[ "$GH_RC" -ne 124 ]]; then
+      # Owner = the path segment after the host in each github.com URL, with the
+      # host matched as above. GitHub logins are letters, digits and `-`, so the
+      # owner cannot hold the `.` of `.com` that the sed anchors on.
+      SB_OWNERS=$(grep -oiE '[[:space:]]([a-z][a-z0-9+.-]*://([^/@[:space:]]*@)?|([^/@:[:space:]]*@)?)github\.com[/:]+[a-z0-9-]+/' \
+        < <(printf '%s\n' "$SB_REMOTES" 2>/dev/null) | sed -E 's#.*\.[cC][oO][mM][/:]+##; s#/$##' | awk '!seen[tolower($0)]++')
+      while IFS= read -r SB_OWNER; do
+        [[ -n "$SB_OWNER" ]] || continue
+        SB_TOK=$(platform_timeout 1 gh auth token -u "$SB_OWNER" 2>/dev/null) || continue
+        [[ -n "$SB_TOK" ]] || continue
+        GH_RC=0
+        if [[ -n "$BRANCH" ]]; then
+          RUN_JSON=$(cd "$SB_DIR" && export GH_TOKEN="$SB_TOK" && platform_timeout 2 gh run list --branch "$BRANCH" --limit 5 --json databaseId,status,conclusion,displayTitle,url,event,workflowName 2>/dev/null) || GH_RC=$?
+        else
+          RUN_JSON=$(cd "$SB_DIR" && export GH_TOKEN="$SB_TOK" && platform_timeout 2 gh run list --limit 5 --json databaseId,status,conclusion,displayTitle,url,event,workflowName 2>/dev/null) || GH_RC=$?
+        fi
+        break
+      done < <(printf '%s\n' "$SB_OWNERS")
+      unset SB_TOK
+    fi
     if [[ "$GH_RC" -eq 124 ]]; then
       hook_record_failopen ship-baseline gh-timeout
-    else
+    elif [[ "$GH_RC" -ne 0 ]]; then
       hook_record_failopen ship-baseline gh-failed
     fi
   fi
-  exit 0
+  [[ "$GH_RC" -eq 0 ]] || exit 0
 fi
 # A successful call that printed nothing is "no runs yet", not a failure.
 [[ -n "$RUN_JSON" ]] || exit 0
