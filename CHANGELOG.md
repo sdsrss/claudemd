@@ -10,14 +10,15 @@ All notable changes to the `claudemd` plugin. This changelog tracks plugin artif
 
 ## [0.124.1] - 2026-12-05
 
-**`ship-baseline` checks CI again for a repository owned by a GitHub account that is logged in to `gh` but is not the active one. Before, it let every push to such a private repository through unchecked. Spec v9.0.2: no rule text changed.**
+**`ship-baseline` checks CI on two kinds of push it let through unchecked: a push to a repository owned by a GitHub account that is logged in to `gh` but is not the active one, and a push written with variable assignments or `env` in front of `git`, such as `GH_TOKEN=… git push`. Spec v9.0.2: no rule text changed.**
 
 **What changes for users.**
-- Before a `git push`, `ship-baseline` reads the branch's CI runs with `gh run list`. When that call failed for any reason other than a timeout, the hook allowed the push and logged `fail-open` with `gh-failed`. With two accounts logged in to `gh`, the active one gets HTTP 404 from the other's private repository, so the check never ran there. On the maintainer's machine all 5 pushes to such a repository between 2026-11-29 and 2026-12-05 went through this way. CI happened to be green each time. A `GH_TOKEN` exported in the agent's own command does not reach the hook, which runs in a separate process.
-- Now, after such a failure, the hook takes the owner from the repository's github.com remotes. If `gh auth token --user <owner>` returns a token, it runs the same `gh run list` once more with that token, under the same 2 s limit as the first call. The result is judged by the same rules as any other repository's: a red run denies the push. The token goes only to that one gh call and is never logged.
-- When no logged-in account has the owner's name (an organization's repository, or a login that differs from the owner), or `gh auth token` has no `--user` flag, nothing changes: the push is allowed and `gh-failed` is logged, as before.
+- Before a `git push`, `ship-baseline` reads the branch's CI runs with `gh run list`. When that call failed for any reason other than a timeout, the hook allowed the push and logged `fail-open` with `gh-failed`. With two accounts logged in to `gh`, the active one gets HTTP 404 from the other's private repository, so the check never ran there. On the maintainer's machine the hook checked no push to such a repository from 2026-11-29 to 2026-12-05 and logged `gh-failed` six times.
+- Now, after such a failure, the hook takes the owner from the repository's github.com remotes. If `gh auth token --hostname github.com --user <owner>` returns a token, the hook runs the same `gh run list` once more with it, under the same 2 s limit as the first call, and judges the result like any other repository's: a red run denies the push. The token goes only to that one gh call and is never logged.
+- When no token turns up for the owner (an organization's repository, or a login spelled differently from the remote URL), or `gh auth token` has no `--user` flag, nothing changes: the push is allowed and `gh-failed` is logged, as before.
+- The hook now also sees a push with assignments or `env` before `git`, such as `GH_TOKEN="$(gh auth token -u <owner>)" git push` or `env -u GH_TOKEN git push`. Sessions used that form to push as the non-active account, and on red CI it was allowed with no row. Text that only mentions such a command, such as `echo X=1 git push` or a quoted commit message, still does not trigger it.
 
-**What to do.** Run `/claudemd-refresh` and restart Claude Code. To go back, install 0.124.0 as `docs/ROLLBACK.md` describes ("Local machine needs the previous version back").
+**What to do.** Run `/claudemd-refresh` and restart Claude Code. A push of either kind can now be denied on red CI; the `known-red baseline:` escape works as before. To go back, install 0.124.0 as `docs/ROLLBACK.md` describes ("Local machine needs the previous version back").
 
 **Not changed.**
 - What counts as a red baseline, the `known-red baseline:` escape and `DISABLE_SHIP_BASELINE_HOOK`.
