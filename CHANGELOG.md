@@ -8,6 +8,22 @@ All notable changes to the `claudemd` plugin. This changelog tracks plugin artif
 - **Canonical spec version source**: `spec/CLAUDE.md` top-line title (`# AI-CODING-SPEC vX.Y.Z — Core`) + `spec/CLAUDE-changelog.md` top `##` entry.
 - **Plugin semver vs spec semver** are independent: plugin patch (0.2.0 → 0.2.1) may ship when spec is unchanged (this release); plugin minor (0.1.9 → 0.2.0) ships when spec minor updates (v0.2.0 shipped spec v6.10.0).
 
+## [0.124.1] - 2026-12-05
+
+**`ship-baseline` checks CI again for a repository owned by a GitHub account that is logged in to `gh` but is not the active one. Before, it let every push to such a private repository through unchecked. Spec v9.0.2: no rule text changed.**
+
+**What changes for users.**
+- Before a `git push`, `ship-baseline` reads the branch's CI runs with `gh run list`. When that call failed for any reason other than a timeout, the hook allowed the push and logged `fail-open` with `gh-failed`. With two accounts logged in to `gh`, the active one gets HTTP 404 from the other's private repository, so the check never ran there. On the maintainer's machine all 5 pushes to such a repository between 2026-11-29 and 2026-12-05 went through this way. CI happened to be green each time. A `GH_TOKEN` exported in the agent's own command does not reach the hook, which runs in a separate process.
+- Now, after such a failure, the hook takes the owner from the repository's github.com remotes. If `gh auth token --user <owner>` returns a token, it runs the same `gh run list` once more with that token, under the same 2 s limit as the first call. The result is judged by the same rules as any other repository's: a red run denies the push. The token goes only to that one gh call and is never logged.
+- When no logged-in account has the owner's name (an organization's repository, or a login that differs from the owner), or `gh auth token` has no `--user` flag, nothing changes: the push is allowed and `gh-failed` is logged, as before.
+
+**What to do.** Run `/claudemd-refresh` and restart Claude Code. To go back, install 0.124.0 as `docs/ROLLBACK.md` describes ("Local machine needs the previous version back").
+
+**Not changed.**
+- What counts as a red baseline, the `known-red baseline:` escape and `DISABLE_SHIP_BASELINE_HOOK`.
+- A `gh` timeout still allows the push at once, with no retry.
+- `pre-bash-safety`, `memory-read-check`, `banned-vocab` and the spec text.
+
 ## [0.124.0] - 2026-11-28
 
 **Two hooks do less work on most Bash calls. Replayed on 66,220 real commands, every decision and log row is the same as 0.123.0's. Spec v9.0.2: no rule text changed.**
