@@ -708,7 +708,7 @@ sb609 dependabot-window-full
 
 # Cases 69-72 (2026-12-05 usage analysis): several logged-in gh accounts. The
 # active account got HTTP 404 on the owner's private repo, and the gate failed
-# open on every push there that reached it (6 gh-failed rows, 12-01..12-05). The
+# open on every push there that reached it (6 gh-failed rows by 2026-12-05 23:59 UTC). The
 # hook now retries once as the account named like the remote's owner. Before
 # the fix, 69, 70 and 72 failed (allowed with a gh-failed row). Own HOME per run
 # and a row-writing session id. ACCT_CMD is the command; @REPO@ in it becomes

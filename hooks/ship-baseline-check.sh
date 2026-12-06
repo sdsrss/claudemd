@@ -227,14 +227,14 @@ fi
 # account; the other project's sessions pushed with `GH_TOKEN="$(gh auth token
 # -u <owner>)"` in the command, which this hook's process never sees, and from
 # then until the fix every push there that reached this gate logged `gh-failed`
-# with no CI check (6 rows, 12-01..12-05). So a failure that is not a timeout is
-# retried once as the account named like the remote's owner, when gh holds a
-# token for one: `gh auth token -u` reads the local store and exits non-zero
-# for an account that is not logged in, and for a gh older than 2.40, which has
-# no `-u`; both leave the old fail-open. An organisation's repo has no such
-# account and also keeps it. `-h github.com`: without it gh reads its default
-# host, which may be an Enterprise host with a login of the same name, and that
-# token would then be sent to github.com (0.124.1 pre-tag review M1).
+# with no CI check (6 rows by 2026-12-05 23:59 UTC). So a failure that is not a
+# timeout is retried once as the account named like the remote's owner, when gh
+# holds a token for one: `gh auth token -u` reads the local store and exits
+# non-zero for an account that is not logged in, and for a gh older than 2.40,
+# which has no `-u`; both leave the old fail-open. An organisation's repo has
+# no such account and also keeps it. `-h github.com`: without it gh reads its
+# default host, which may be an Enterprise host with a login of the same name,
+# and that token would then be sent to github.com (0.124.1 pre-tag review M1).
 # Time: the first call (2 s cap; a 404 returns in about 1 s), the token read
 # (1 s cap; ~20 ms) and the retry (2 s cap) come to about 2.5 s in practice.
 # At every cap at once they pass the 5 s hooks.json limit; Claude Code then
