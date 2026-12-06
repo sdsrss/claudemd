@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# The first `gh run list` (as the active account) outlives the hook's 2 s cap.
+# A timeout is not retried, so `gh auth token` must never run: if it does, it
+# leaves a marker in HOME and hands out a token that would make the retry read
+# a red run and deny.
+if [[ "${1:-}" == auth && "${2:-}" == token ]]; then
+  : >"$HOME/auth-called"
+  echo tok-sdsrss
+  exit 0
+fi
+if [[ "${GH_TOKEN:-}" == tok-sdsrss ]]; then
+  echo '[{"databaseId":2,"status":"completed","conclusion":"failure","displayTitle":"test_flake","url":"https://example/2"}]'
+  exit 0
+fi
+sleep 12
+exit 1

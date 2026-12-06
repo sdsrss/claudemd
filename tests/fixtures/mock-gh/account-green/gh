@@ -1,14 +1,30 @@
 #!/usr/bin/env bash
 # Two logged-in gh accounts (gh 2.40+): the ACTIVE one cannot see the owner's
 # private repo, so `gh run list` answers HTTP 404, as it did for every push to
-# one project from 2026-11-29. `gh auth token -u sdsrss` prints that account's
-# token; any other name is not logged in. `gh run list` answers only when
-# GH_TOKEN carries the token. The run it then reports is green.
+# one project from 2026-11-29. `gh auth token -h github.com -u sdsrss` prints
+# that account's token. Without `-h github.com` gh reads its default host, here
+# an Enterprise host with a login of the same name: that token (tok-ghes) must
+# never reach github.com, and a run list that gets it leaves a marker in HOME.
+# Any other name is not logged in. `gh run list` answers only when GH_TOKEN
+# carries the github.com token. The run it then reports is green.
 if [[ "${1:-}" == auth && "${2:-}" == token ]]; then
-  if [[ "${3:-}" == -u && "${4:-}" == sdsrss ]]; then echo tok-sdsrss; exit 0; fi
-  echo "no oauth token found for github.com account ${4:-}" >&2
+  shift 2
+  host="" user=""
+  while (($#)); do
+    case "$1" in
+      -h|--hostname) host="${2:-}"; shift; (($#)) && shift ;;
+      -u|--user) user="${2:-}"; shift; (($#)) && shift ;;
+      *) shift ;;
+    esac
+  done
+  if [[ "$user" == sdsrss ]]; then
+    if [[ "$host" == github.com ]]; then echo tok-sdsrss; else echo tok-ghes; fi
+    exit 0
+  fi
+  echo "no oauth token found for github.com account $user" >&2
   exit 1
 fi
+[[ "${GH_TOKEN:-}" == tok-ghes ]] && : >"$HOME/ghes-token-sent"
 if [[ "${GH_TOKEN:-}" == tok-sdsrss ]]; then
   echo '[{"databaseId":2,"status":"completed","conclusion":"success","displayTitle":"ok","url":"https://example/2"}]'
   exit 0

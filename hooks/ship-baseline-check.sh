@@ -115,7 +115,17 @@ CMD_FLAT=$(printf '%s' "$CMD" | hook_trigger_view)
 # `(cd sub && git push)` were allowed while `git push origin main` was denied
 # (defect 177a). Inside "…" the view has already emptied the body, so
 # `"$(git push)"` is still not seen.
-TRIGGER_RE="(^|[[:space:]]*[;&|]+[[:space:]]*|[(\`][[:space:]]*)git${HOOK_GIT_GLOBAL_FLAGS}[[:space:]]+push([[:space:]]|[;&|)\`]|\$)"
+# Variable assignments and `env` may stand between the command position and
+# `git`: `GH_TOKEN="$(gh auth token -u <owner>)" git push`, `env -u X git push`.
+# Without them that whole shape was allowed with no row on red CI (0.124.1
+# pre-tag review: three such pushes in one project on 2026-12-01 and 12-05, the
+# form sessions used to push as a non-active gh account). The view has emptied
+# quoted values, so a value is plain characters or an unquoted `$(…)`; an `env`
+# word is an option, `-u NAME` or an assignment, and any other word ends it, so
+# `env -i foo git push` (which runs foo) still does not match.
+SB_ASSIGN='[A-Za-z_][A-Za-z0-9_]*=(\$\([^()]*\)|[^[:space:];&|()`])*'
+SB_ENV="env([[:space:]]+(-u[[:space:]]+[A-Za-z_][A-Za-z0-9_]*|-[^[:space:];&|()\`]*|${SB_ASSIGN}))*[[:space:]]+"
+TRIGGER_RE="(^|[[:space:]]*[;&|]+[[:space:]]*|[(\`][[:space:]]*)(${SB_ASSIGN}[[:space:]]+)*(${SB_ENV})?git${HOOK_GIT_GLOBAL_FLAGS}[[:space:]]+push([[:space:]]|[;&|)\`]|\$)"
 grep -qE "$TRIGGER_RE" < <(echo "$CMD_FLAT") || exit 0
 
 # Telemetry fields — below the TRIGGER exit, not merely below the fast-path exit
@@ -213,19 +223,24 @@ fi
 # Several gh accounts (gh 2.40+ `gh auth login` adds one and makes it active):
 # `gh run list` asks as the ACTIVE account, and a private repo of another
 # logged-in account answers HTTP 404, so the gate failed open on every push to
-# it. Field case 2026-11-29..12-05: a session in one project logged in a second
-# account; the other project's sessions pushed with `export GH_TOKEN="$(gh auth
-# token -u <owner>)"` in the command, which this hook's process never sees, and
-# all 5 of its pushes went through as `gh-failed` with no CI check (CI happened
-# to be green each time). So a failure that is not a timeout is retried once as
-# the account named like the remote's owner, when gh holds a token for one:
-# `gh auth token -u` reads the local store and exits non-zero for an account
-# that is not logged in, and for a gh older than 2.40, which has no `-u`; both
-# leave the old fail-open. An organisation's repo has no such account and also
-# keeps it. Budget: the first call (2 s cap; a 404 returns in about 1 s), the
-# token read (1 s cap; ~30 ms), the retry (2 s cap) stay under the 5 s hooks.json
-# limit. The token goes only into the environment of the retried gh, never
-# into a log row.
+# it. Field case from 2026-11-29: a session in one project logged in a second
+# account; the other project's sessions pushed with `GH_TOKEN="$(gh auth token
+# -u <owner>)"` in the command, which this hook's process never sees, and from
+# then until the fix every push there that reached this gate logged `gh-failed`
+# with no CI check (6 rows, 12-01..12-05). So a failure that is not a timeout is
+# retried once as the account named like the remote's owner, when gh holds a
+# token for one: `gh auth token -u` reads the local store and exits non-zero
+# for an account that is not logged in, and for a gh older than 2.40, which has
+# no `-u`; both leave the old fail-open. An organisation's repo has no such
+# account and also keeps it. `-h github.com`: without it gh reads its default
+# host, which may be an Enterprise host with a login of the same name, and that
+# token would then be sent to github.com (0.124.1 pre-tag review M1).
+# Time: the first call (2 s cap; a 404 returns in about 1 s), the token read
+# (1 s cap; ~20 ms) and the retry (2 s cap) come to about 2.5 s in practice.
+# At every cap at once they pass the 5 s hooks.json limit; Claude Code then
+# stops the hook and no row is written.
+# The token goes only into the environment of the retried gh, never into a log
+# row.
 if [[ "$GH_RC" -ne 0 ]]; then
   SB_REMOTES=$(git -C "$SB_DIR" remote -v 2>/dev/null)
   if grep -qiE '[[:space:]]([a-z][a-z0-9+.-]*://([^/@[:space:]]*@)?|([^/@:[:space:]]*@)?)github\.com([/:]|[[:space:]]|$)' \
@@ -238,7 +253,7 @@ if [[ "$GH_RC" -ne 0 ]]; then
         < <(printf '%s\n' "$SB_REMOTES" 2>/dev/null) | sed -E 's#.*\.[cC][oO][mM][/:]+##; s#/$##' | awk '!seen[tolower($0)]++')
       while IFS= read -r SB_OWNER; do
         [[ -n "$SB_OWNER" ]] || continue
-        SB_TOK=$(platform_timeout 1 gh auth token -u "$SB_OWNER" 2>/dev/null) || continue
+        SB_TOK=$(platform_timeout 1 gh auth token -h github.com -u "$SB_OWNER" 2>/dev/null) || continue
         [[ -n "$SB_TOK" ]] || continue
         GH_RC=0
         if [[ -n "$BRANCH" ]]; then

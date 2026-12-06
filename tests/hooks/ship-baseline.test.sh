@@ -708,11 +708,14 @@ sb609 dependabot-window-full
 
 # Cases 69-72 (2026-12-05 usage analysis): several logged-in gh accounts. The
 # active account got HTTP 404 on the owner's private repo, and the gate failed
-# open on every push there (5 pushes, 11-29..12-05). The hook now retries once
-# as the account named like the remote's owner. Before the fix, 69 and 72 were
-# allowed with a gh-failed row. Own HOME per run and a row-writing session id.
+# open on every push there that reached it (6 gh-failed rows, 12-01..12-05). The
+# hook now retries once as the account named like the remote's owner. Before
+# the fix, 69, 70 and 72 failed (allowed with a gh-failed row). Own HOME per run
+# and a row-writing session id. ACCT_CMD is the command; @REPO@ in it becomes
+# the run's repo.
 ACCT="$TMP_HOME/acct"
 ACCT_N=0
+ACCT_CMD="git push origin main"
 acct_hook() {  # <mock> <remote url...> — sets ACCT_OUT, ACCT_ROWS, ACCT_LOG
   local mock="$1" h repo ev
   shift
@@ -721,7 +724,7 @@ acct_hook() {  # <mock> <remote url...> — sets ACCT_OUT, ACCT_ROWS, ACCT_LOG
   repo="$ACCT/repo-$ACCT_N"
   mkdir -p "$h/.claude"
   f177_repo "$repo" "$@"
-  ev=$(jq -nc --arg d "$repo" '{session_id:"acct",tool_name:"Bash",tool_input:{command:"git push origin main"},cwd:$d}')
+  ev=$(jq -nc --arg d "$repo" --arg c "${ACCT_CMD//@REPO@/$repo}" '{session_id:"acct",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
   ACCT_OUT=$(HOME="$h" PATH="$MOCKS/$mock:$PATH" bash "$HOOK" <<<"$ev" 2>&1)
   ACCT_LOG="$h/.claude/logs/claudemd.jsonl"
   ACCT_ROWS=$(jq -r 'select(.hook=="ship-baseline") | .event + (if .extra.reason then ":" + .extra.reason else "" end)' \
@@ -743,7 +746,7 @@ acct_hook account-red "https://github.com/some-org/claudemd.git"
 # look-alike host is not github.com (no owner, no row).
 C72_BAD=""
 for urls in "https://github.com/sdsrss/claudemd.git" "ssh://git@github.com/sdsrss/claudemd.git" \
-  "https://ci@github.com/sdsrss/claudemd" "git@GitHub.com:sdsrss/claudemd" \
+  "https://ci@github.com/sdsrss/claudemd" "git@GitHub.com:sdsrss/claudemd" "https://GITHUB.COM/sdsrss/claudemd.git" \
   "https://gitlab.com/x/y.git https://github.com/sdsrss/claudemd"; do
   IFS=' ' read -r -a C72_URLS <<<"$urls"
   acct_hook account-red "${C72_URLS[@]}"
@@ -753,6 +756,60 @@ acct_hook account-red "https://github.com.example.org/sdsrss/claudemd.git"
 [[ -z "$ACCT_OUT" && -z "$ACCT_ROWS" ]] || C72_BAD+="[look-alike host → out '$ACCT_OUT' rows '$ACCT_ROWS'] "
 [[ -z "$C72_BAD" ]] && echo "PASS: 72 owner read from every github.com spelling; look-alike host ignored" \
   || { echo "FAIL: 72 ($C72_BAD)"; FAIL=$((FAIL + 1)); }
+
+# Case 73 (0.124.1 pre-tag review M1): the token is asked for github.com. The
+# account mocks hand an Enterprise token (tok-ghes) to `gh auth token -u` without
+# `-h github.com`, and a run list that receives it leaves a marker. Before the
+# fix every run above sent it, and 69, 70 and 72 got gh-failed.
+C73_SENT=$(find "$ACCT" -maxdepth 2 -name ghes-token-sent 2>/dev/null | wc -l | tr -d ' ')
+[[ "$ACCT_N" -ge 8 && "$C73_SENT" == 0 ]] && echo "PASS: 73 no Enterprise-host token reached github.com in $ACCT_N runs" \
+  || { echo "FAIL: 73 (runs: $ACCT_N; runs that sent tok-ghes: $C73_SENT)"; FAIL=$((FAIL + 1)); }
+
+# Case 74 (0.124.1 pre-tag review L4): a first call that times out is not
+# retried. The mock would hand out a token and a red run if asked: with the
+# hook's `-ne 124` changed to `-ne 999` (timeouts retried too), this case fails.
+START=$(date +%s)
+acct_hook account-slow "git@github.com:sdsrss/claudemd.git"
+ELAPSED=$(($(date +%s) - START))
+[[ -z "$ACCT_OUT" && "$ACCT_ROWS" == "fail-open:gh-timeout" && ! -e "$ACCT/home-$ACCT_N/auth-called" && $ELAPSED -le 6 ]] \
+  && echo "PASS: 74 first gh call times out → no token read, no retry, gh-timeout row (${ELAPSED}s)" \
+  || { echo "FAIL: 74 (want silent + fail-open:gh-timeout, no auth call, ≤6s; out: $ACCT_OUT; rows: '$ACCT_ROWS'; ${ELAPSED}s)"; FAIL=$((FAIL + 1)); }
+
+# Cases 75-76 (0.124.1 pre-tag review M2): variable assignments and `env` before
+# `git push`. Sessions pushed as the non-active account with
+# `GH_TOKEN="$(gh auth token -u <owner>)" git push`, and the trigger never saw
+# it: every form in 75 was allowed with no row before the fix. 76 holds what
+# must still not trigger: the assignment is an argument, the command is not a
+# push, or `env` runs another program.
+C75_BAD=""
+while IFS= read -r ACCT_CMD; do
+  acct_hook account-red "git@github.com:sdsrss/claudemd.git"
+  [[ "$ACCT_ROWS" == "deny" ]] || C75_BAD+="[$ACCT_CMD → '$ACCT_ROWS'] "
+done <<'C75'
+GH_TOKEN="$(gh auth token -u sdsrss)" git push origin main
+cd @REPO@; GH_TOKEN="$GH_TOKEN" git push origin master
+GH_TOKEN=$(gh auth token -u sdsrss) git push
+env GH_TOKEN=x git push
+env -u GH_TOKEN git push origin main
+A=1 B='two words' git -c x.y=z push
+git status && (GH_TOKEN=x git push)
+C75
+[[ -z "$C75_BAD" ]] && echo "PASS: 75 assignments and env before git push reach the gate" \
+  || { echo "FAIL: 75 ($C75_BAD)"; FAIL=$((FAIL + 1)); }
+C76_BAD=""
+while IFS= read -r ACCT_CMD; do
+  acct_hook account-red "git@github.com:sdsrss/claudemd.git"
+  [[ -z "$ACCT_OUT" && -z "$ACCT_ROWS" ]] || C76_BAD+="[$ACCT_CMD → out '$ACCT_OUT' rows '$ACCT_ROWS'] "
+done <<'C76'
+echo GH_TOKEN=x git push origin main
+FOO=1 git status
+git commit -m "GH_TOKEN=x git push"
+env -i foo git push
+X=1 git push-notes
+C76
+ACCT_CMD="git push origin main"
+[[ -z "$C76_BAD" ]] && echo "PASS: 76 an assignment that is an argument, a non-push, env running another program → no gate" \
+  || { echo "FAIL: 76 ($C76_BAD)"; FAIL=$((FAIL + 1)); }
 
 # Total is DERIVED from the assertions in this file rather than hand-written:
 # the literal 35 had to be bumped by hand on every addition, which is the same
