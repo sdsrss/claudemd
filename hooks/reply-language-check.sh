@@ -138,9 +138,14 @@ fi
 #   verdict: zh | en | none | headless
 #   trigger: human | task-notification | teammate | other — the newest
 #            user-role message, i.e. what started this turn.
-# A fixed-string grep keeps only user rows without a tool_result, plus the
-# `queued_command` attachments a message typed mid-turn is written as, so a
-# long agentic turn does not push the human prompt out of the one jq pass.
+# grep keeps only user rows without a tool_result, plus the `queued_command`
+# attachments a message typed mid-turn is written as, over the whole
+# transcript; the window (REPLY_LANGUAGE_WINDOW, default 3000) is then the
+# newest of those rows. Filtering first is the point: a session that runs on
+# its own for hours writes thousands of assistant, tool and metadata rows
+# between two human messages, and a window over raw transcript rows read
+# `none` there and let every English reply through. Measured on a 410 MB
+# transcript: about 270 ms, paid only after the reply was judged English.
 # `-a`: a stray NUL must not turn grep's output into "Binary file matches".
 #
 # Whose words count: user rows that are real turns (is_user_turn), not compact
@@ -153,9 +158,9 @@ fi
 # default). A pasted English log among 中文 messages does not flip the
 # session's language.
 rl_human_lang() {
-  tail -n "$RL_WINDOW" "$TRANSCRIPT_PATH" 2>/dev/null \
-    | grep -aE '"type":"user"|"type":"queued_command"' 2>/dev/null \
+  grep -aE '"type":"user"|"type":"queued_command"' "$TRANSCRIPT_PATH" 2>/dev/null \
     | grep -avF '"type":"tool_result"' 2>/dev/null \
+    | tail -n "$RL_WINDOW" 2>/dev/null \
     | jq -R -n -r "$HOOK_USER_TURN_JQ$RL_JQ_DEFS"'
       def machine:
         test("^[[:space:]]*(<task-notification>|Another Claude session sent a message|<command-|<local-command|<bash-|This session is being continued|\\[Request interrupted)");

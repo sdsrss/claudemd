@@ -279,12 +279,31 @@ TX="$BASE/t$N.jsonl"
 expect_block "L23d a NUL byte in the transcript does not blind the scan" "$(run "$(stop "$EN25")")"
 
 # --- L15: the window ------------------------------------------------------------------
+# The window is the newest user rows after the filter, not the newest
+# transcript rows: a session that runs on its own writes thousands of
+# assistant, tool-result and metadata rows between two human messages.
 ROWS=("$(human "$ZH")")
 for ((i = 0; i < 12; i++)); do ROWS+=("$(said "step $i")"); done
 tx "${ROWS[@]}"
 OUT=$(printf '%s' "$(stop "$EN25")" | REPLY_LANGUAGE_CHECK=1 REPLY_LANGUAGE_WINDOW=5 bash "$HOOK" 2>/dev/null)
-expect_silent "L15a a human prompt outside the window is not guessed at" "$OUT"
-expect_block "L15b the default window reaches it" "$(run "$(stop "$EN25")")"
+expect_block "L15a assistant rows do not count against the window" "$OUT"
+ROWS=("$(human "$ZH")")
+for ((i = 0; i < 6; i++)); do ROWS+=("$(human "$NOTIF")"); done
+tx "${ROWS[@]}"
+OUT=$(printf '%s' "$(stop "$EN25")" | REPLY_LANGUAGE_CHECK=1 REPLY_LANGUAGE_WINDOW=5 bash "$HOOK" 2>/dev/null)
+expect_silent "L15b a human prompt more than WINDOW user rows back is not guessed at" "$OUT"
+expect_block "L15c the default window reaches it" "$(run "$(stop "$EN25")")"
+# 3,500 assistant rows and 3,500 tool results after the human's one message:
+# more than the 3,000 default, the shape of an hour of autonomous work.
+N=$((N + 1))
+TX="$BASE/t$N.jsonl"
+{
+  human "$ZH"
+  awk -v a="$(said "step")" -v r="$(result "exit 0")" 'BEGIN { for (i = 0; i < 3500; i++) print a; for (i = 0; i < 3500; i++) print r }'
+} > "$TX"
+assert_eq "L15d (fixture) 7,001 rows" 7001 "$(wc -l < "$TX" | tr -d ' ')"
+expect_block "L15d the human behind 7,000 assistant and tool rows still counts" "$(run "$(stop "$EN25")")"
+assert_eq "L15d and logged as a restate with trigger human" "reply-language-restate human" "$(row_of "$N")"
 
 # --- L16-L18: fail-open and switches ------------------------------------------------------
 N=$((N + 1))
