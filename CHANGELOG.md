@@ -8,6 +8,23 @@ All notable changes to the `claudemd` plugin. This changelog tracks plugin artif
 - **Canonical spec version source**: `spec/CLAUDE.md` top-line title (`# AI-CODING-SPEC vX.Y.Z — Core`) + `spec/CLAUDE-changelog.md` top `##` entry.
 - **Plugin semver vs spec semver** are independent: plugin patch (0.2.0 → 0.2.1) may ship when spec is unchanged (this release); plugin minor (0.1.9 → 0.2.0) ships when spec minor updates (v0.2.0 shipped spec v6.10.0).
 
+## [0.124.2] - 2026-12-11
+
+**The opt-in `reply-language` hook now finds the human's messages in a session that runs on its own for hours. It looked only at the newest 3,000 transcript rows, found no human message there, and let the English reply through without logging anything. Spec v9.0.2: no rule text changed.**
+
+**What changes for users.**
+- This applies only with `REPLY_LANGUAGE_CHECK=1` or `log`. The hook takes the human's language from their newest 20 messages, and it looked for them in the newest 3,000 rows of the transcript. A session working through task notifications and tool calls writes that many rows in one to three hours. With no human message in those rows, the hook exited without a block or a log row. On the maintainer's machine, from 2026-11-11 to 2026-12-11, 355 of 509 English final replies passed this way, 334 of them in one ten-day session.
+- Now the hook first keeps the user rows of the whole transcript and then takes the newest 3,000 of them. `REPLY_LANGUAGE_WINDOW` now counts those rows instead of transcript rows.
+- Reading the whole transcript costs time, but only on a Stop whose reply was already judged English: about 270 ms on a 410 MB transcript, where 0.124.1 took about 40 ms. Replayed on the same 509 replies with each transcript cut where the reply ended: 0.124.1 blocked 154 of them, per project as many as its log recorded at the time; this version blocks all 509, including every one 0.124.1 blocked. Time per run: median 94 ms (0.124.1: 20 ms), 95th percentile 263 ms, slowest 285 ms.
+- Long autonomous sessions will see more restatements: one extra message each time a turn ends in English.
+
+**What to do.** Run `/claudemd-refresh` and restart Claude Code. To turn the hook off, set `DISABLE_REPLY_LANGUAGE_HOOK=1`. To go back, install 0.124.1 as `docs/ROLLBACK.md` describes ("Local machine needs the previous version back").
+
+**Not changed.**
+- How a reply or a human message is judged English or 中文, the majority of the newest 20, and the exemption for headless runs.
+- The block reason, the `reply-language-restate` and `reply-language-logged` rows, and the hook's default: off.
+- The other hooks and the spec text.
+
 ## [0.124.1] - 2026-12-05
 
 **`ship-baseline` checks CI on two kinds of push it let through unchecked: a push to a repository owned by a GitHub account that is logged in to `gh` but is not the active one, and a push written with variable assignments or `env` in front of `git`, such as `GH_TOKEN=… git push`. Spec v9.0.2: no rule text changed.**
