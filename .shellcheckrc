@@ -1,0 +1,7 @@
+# SC2337 (shellcheck 0.12.0+): `cmd | grep -q` under pipefail can read a match
+# as no match when grep exits first. This repo's inventory and gate for that
+# race is tests/scripts/hook-sigpipe-source.test.js: deny-side sites read from
+# `< <(…)`, and each pipeline kept on purpose is in its KEPT list with the
+# reason. SC2337 flags those kept sites and test-only pipelines alike, so it
+# stays off here and the recognizer stays the gate.
+disable=SC2337
