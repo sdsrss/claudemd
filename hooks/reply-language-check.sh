@@ -134,19 +134,38 @@ if [[ -z "$TRANSCRIPT_PATH" || ! -f "$TRANSCRIPT_PATH" ]]; then
   exit 0
 fi
 
-# rl_human_lang — prints "<verdict>\t<trigger>".
+# Two looks at the transcript, both keeping only user rows without a
+# tool_result plus the `queued_command` attachments a message typed mid-turn
+# is written as. `-a`: a stray NUL must not turn grep's output into "Binary
+# file matches".
+#   rl_rows_recent: the newest REPLY_LANGUAGE_WINDOW (default 3000) transcript
+#     rows, filtered, so a long agentic turn does not push the human prompt
+#     out of the one jq pass.
+#   rl_rows_whole: the whole transcript, filtered first, then its newest
+#     RL_MAX_BYTES (16 MiB) of rows; the oldest row, cut by `tail -c`, fails
+#     fromjson and drops out. Read only when the recent rows hold no human
+#     message: a session that runs on its own for hours writes thousands of
+#     assistant, tool and metadata rows between two human messages, and the
+#     recent look alone read `none` there and let every English reply
+#     through. On a 410 MB transcript the whole look takes about 270 ms; the
+#     byte cap bounds the jq pass when user rows are huge (pasted images).
+RL_MAX_BYTES=16777216
+rl_rows_recent() {
+  tail -n "$RL_WINDOW" "$TRANSCRIPT_PATH" 2>/dev/null \
+    | grep -aE '"type":"user"|"type":"queued_command"' 2>/dev/null \
+    | grep -avF '"type":"tool_result"' 2>/dev/null
+}
+rl_rows_whole() {
+  LC_ALL=C grep -aE '"type":"user"|"type":"queued_command"' "$TRANSCRIPT_PATH" 2>/dev/null \
+    | LC_ALL=C grep -avF '"type":"tool_result"' 2>/dev/null \
+    | tail -c "$RL_MAX_BYTES" 2>/dev/null
+}
+
+# rl_human_lang ROWS_FN — prints "<verdict>\t<trigger>" for the rows ROWS_FN
+# prints.
 #   verdict: zh | en | none | headless
 #   trigger: human | task-notification | teammate | other — the newest
 #            user-role message, i.e. what started this turn.
-# grep keeps only user rows without a tool_result, plus the `queued_command`
-# attachments a message typed mid-turn is written as, over the whole
-# transcript; the window (REPLY_LANGUAGE_WINDOW, default 3000) is then the
-# newest of those rows. Filtering first is the point: a session that runs on
-# its own for hours writes thousands of assistant, tool and metadata rows
-# between two human messages, and a window over raw transcript rows read
-# `none` there and let every English reply through. Measured on a 410 MB
-# transcript: about 270 ms, paid only after the reply was judged English.
-# `-a`: a stray NUL must not turn grep's output into "Binary file matches".
 #
 # Whose words count: user rows that are real turns (is_user_turn), not compact
 # summaries or sidechain rows, whose `origin.kind` (when the row carries one)
@@ -158,9 +177,7 @@ fi
 # default). A pasted English log among 中文 messages does not flip the
 # session's language.
 rl_human_lang() {
-  grep -aE '"type":"user"|"type":"queued_command"' "$TRANSCRIPT_PATH" 2>/dev/null \
-    | grep -avF '"type":"tool_result"' 2>/dev/null \
-    | tail -n "$RL_WINDOW" 2>/dev/null \
+  "$1" \
     | jq -R -n -r "$HOOK_USER_TURN_JQ$RL_JQ_DEFS"'
       def machine:
         test("^[[:space:]]*(<task-notification>|Another Claude session sent a message|<command-|<local-command|<bash-|This session is being continued|\\[Request interrupted)");
@@ -212,7 +229,8 @@ rl_human_lang() {
          else "en" end) + "\t" + $trigger' 2>/dev/null
 }
 
-RL_HUMAN=$(rl_human_lang)
+RL_HUMAN=$(rl_human_lang rl_rows_recent)
+[[ "${RL_HUMAN%%$'\t'*}" == none ]] && RL_HUMAN=$(rl_human_lang rl_rows_whole)
 RL_LANG="${RL_HUMAN%%$'\t'*}"
 RL_TRIGGER="${RL_HUMAN#*$'\t'}"
 [[ "$RL_LANG" == zh ]] || exit 0

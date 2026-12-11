@@ -279,31 +279,75 @@ TX="$BASE/t$N.jsonl"
 expect_block "L23d a NUL byte in the transcript does not blind the scan" "$(run "$(stop "$EN25")")"
 
 # --- L15: the window ------------------------------------------------------------------
-# The window is the newest user rows after the filter, not the newest
-# transcript rows: a session that runs on its own writes thousands of
-# assistant, tool-result and metadata rows between two human messages.
+# Two looks: the newest REPLY_LANGUAGE_WINDOW transcript rows first, exactly
+# as before; only when they hold no human message, the user rows of the whole
+# transcript (newest 16 MiB). A session that runs on its own writes thousands
+# of assistant, tool-result and metadata rows between two human messages.
 ROWS=("$(human "$ZH")")
 for ((i = 0; i < 12; i++)); do ROWS+=("$(said "step $i")"); done
 tx "${ROWS[@]}"
 OUT=$(printf '%s' "$(stop "$EN25")" | REPLY_LANGUAGE_CHECK=1 REPLY_LANGUAGE_WINDOW=5 bash "$HOOK" 2>/dev/null)
-expect_block "L15a assistant rows do not count against the window" "$OUT"
-ROWS=("$(human "$ZH")")
-for ((i = 0; i < 6; i++)); do ROWS+=("$(human "$NOTIF")"); done
-tx "${ROWS[@]}"
-OUT=$(printf '%s' "$(stop "$EN25")" | REPLY_LANGUAGE_CHECK=1 REPLY_LANGUAGE_WINDOW=5 bash "$HOOK" 2>/dev/null)
-expect_silent "L15b a human prompt more than WINDOW user rows back is not guessed at" "$OUT"
+expect_block "L15a a human prompt outside the recent rows is found by the whole look" "$OUT"
 expect_block "L15c the default window reaches it" "$(run "$(stop "$EN25")")"
 # 3,500 assistant rows and 3,500 tool results after the human's one message:
 # more than the 3,000 default, the shape of an hour of autonomous work.
+WORK=$(awk -v a="$(said "step")" -v r="$(result "exit 0")" 'BEGIN { for (i = 0; i < 3500; i++) print a; for (i = 0; i < 3500; i++) print r }')
 N=$((N + 1))
 TX="$BASE/t$N.jsonl"
 {
   human "$ZH"
-  awk -v a="$(said "step")" -v r="$(result "exit 0")" 'BEGIN { for (i = 0; i < 3500; i++) print a; for (i = 0; i < 3500; i++) print r }'
+  printf '%s\n' "$WORK"
 } > "$TX"
 assert_eq "L15d (fixture) 7,001 rows" 7001 "$(wc -l < "$TX" | tr -d ' ')"
 expect_block "L15d the human behind 7,000 assistant and tool rows still counts" "$(run "$(stop "$EN25")")"
 assert_eq "L15d and logged as a restate with trigger human" "reply-language-restate human" "$(row_of "$N")"
+# When the recent rows hold a human message, they alone decide, as before:
+# 中文 from long ago does not outvote English typed since, nor the reverse.
+N=$((N + 1))
+TX="$BASE/t$N.jsonl"
+{
+  for ((i = 0; i < 18; i++)); do human "$ZH"; done
+  printf '%s\n' "$WORK"
+  human "From now on please answer in English, the reviewers read these notes."
+  human "ok continue with the release when the review is back"
+} > "$TX"
+expect_silent "L15e English typed since outvotes older 中文 beyond the recent rows" "$(run "$(stop "$EN25")")"
+N=$((N + 1))
+TX="$BASE/t$N.jsonl"
+{
+  for ((i = 0; i < 19; i++)); do human "Please check the release notes and fix the typos before tagging."; done
+  printf '%s\n' "$WORK"
+  human "$ZH"
+} > "$TX"
+expect_block "L15f 中文 typed since outvotes older English beyond the recent rows" "$(run "$(stop "$EN25")")"
+# The whole look reads at most the newest 16 MiB of user rows: pasted images
+# make user rows of a megabyte each. 17 such rows push the one 中文 message
+# out; 14 do not.
+img_rows() {
+  awk -v n="$1" 'BEGIN {
+    s = "A"; while (length(s) < 1048576) s = s s
+    for (i = 0; i < n; i++)
+      printf "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"%s\"}}]}}\n", s
+  }'
+}
+for k in 17 14; do
+  N=$((N + 1))
+  TX="$BASE/t$N.jsonl"
+  {
+    human "$ZH"
+    img_rows "$k"
+    printf '%s\n' "$WORK"
+  } > "$TX"
+  T0=$SECONDS
+  OUT=$(run "$(stop "$EN25")")
+  if [[ $k == 17 ]]; then
+    expect_silent "L15g a 中文 message behind 17 MiB of user rows is past the cap" "$OUT"
+    assert_eq "L15g and the capped look finishes inside 2 s" 1 "$((SECONDS - T0 <= 2 ? 1 : 0))"
+  else
+    expect_block "L15h behind 14 MiB it is still read (control for L15g)" "$OUT"
+  fi
+  rm -f "${TX:?}"
+done
 
 # --- L16-L18: fail-open and switches ------------------------------------------------------
 N=$((N + 1))
