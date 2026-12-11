@@ -13,17 +13,18 @@ All notable changes to the `claudemd` plugin. This changelog tracks plugin artif
 **The opt-in `reply-language` hook now finds the human's messages in a session that runs on its own for hours. It looked only at the newest 3,000 transcript rows, found no human message there, and let the English reply through without logging anything. Spec v9.0.2: no rule text changed.**
 
 **What changes for users.**
-- This applies only with `REPLY_LANGUAGE_CHECK=1` or `log`. The hook takes the human's language from their newest 20 messages, and it looked for them in the newest 3,000 rows of the transcript. A session working through task notifications and tool calls writes that many rows in one to three hours. With no human message in those rows, the hook exited without a block or a log row. On the maintainer's machine, from 2026-11-11 to 2026-12-11, 355 of 509 English final replies passed this way, 334 of them in one ten-day session.
-- Now the hook first keeps the user rows of the whole transcript and then takes the newest 3,000 of them. `REPLY_LANGUAGE_WINDOW` now counts those rows instead of transcript rows.
-- Reading the whole transcript costs time, but only on a Stop whose reply was already judged English: about 270 ms on a 410 MB transcript, where 0.124.1 took about 40 ms. Replayed on the same 509 replies with each transcript cut where the reply ended: 0.124.1 blocked 154 of them, per project as many as its log recorded at the time; this version blocks all 509, including every one 0.124.1 blocked. Time per run: median 94 ms (0.124.1: 20 ms), 95th percentile 263 ms, slowest 285 ms.
+- This applies only with `REPLY_LANGUAGE_CHECK=1` or `log`. The hook takes the human's language from their newest 20 messages and looked for them in the newest 3,000 transcript rows (`REPLY_LANGUAGE_WINDOW`, default 3000). A session working through task notifications and tool calls writes that many rows in one to three hours, so the hook found no human message and exited without a block or a log row. On the maintainer's machine, from 2026-11-11 to 2026-12-11, 355 of 509 English final replies passed this way.
+- Now, when those rows hold no human message whose language it can tell, the hook reads the user rows of the whole transcript, at most the newest 16 MiB of them. When they hold one, nothing changes: recent messages decide, as before.
+- The second look runs only after a reply was judged English and the first look found no human message. It took about 270 ms on a 410 MB transcript; the 16 MiB cap bounds it when user rows are large, such as pasted images.
+- Replayed on those 509 replies, each transcript cut where its reply ended: 0.124.1 blocked 154 and this version 509, including every one 0.124.1 blocked. In each of the 355 new blocks, the newest human message whose language the hook can tell was 中文, typed a median of 24 hours (at most 42 hours) before the reply. Time per run: median 98 ms (0.124.1: 20 ms), slowest 298 ms, with the transcript in the page cache. On a synthetic 661 MB transcript holding 420 pasted 1.5 MB images, the second look took about 0.7 s.
 - Long autonomous sessions will see more restatements: one extra message each time a turn ends in English.
 
 **What to do.** Run `/claudemd-refresh` and restart Claude Code. To turn the hook off, set `DISABLE_REPLY_LANGUAGE_HOOK=1`. To go back, install 0.124.1 as `docs/ROLLBACK.md` describes ("Local machine needs the previous version back").
 
 **Not changed.**
-- How a reply or a human message is judged English or 中文, the majority of the newest 20, and the exemption for headless runs.
-- The block reason, the `reply-language-restate` and `reply-language-logged` rows, and the hook's default: off.
-- The other hooks and the spec text.
+- Any verdict where those rows hold a human message whose language the hook can tell, and the meaning of `REPLY_LANGUAGE_WINDOW`.
+- How a reply or a message is judged English or 中文, the majority of the newest 20, and the exemption for headless runs.
+- The block reason, the log rows, the hook's default (off), the other hooks and the spec text.
 
 ## [0.124.1] - 2026-12-05
 
