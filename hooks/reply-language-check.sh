@@ -144,10 +144,10 @@ fi
 #   rl_rows_whole: the whole transcript, filtered first, then its newest
 #     RL_MAX_BYTES (16 MiB) of rows; the oldest row, cut by `tail -c`, fails
 #     fromjson and drops out. Read only when the recent rows hold no human
-#     message: a session that runs on its own for hours writes thousands of
-#     assistant, tool and metadata rows between two human messages, and the
-#     recent look alone read `none` there and let every English reply
-#     through. On a 410 MB transcript the whole look takes about 270 ms; the
+#     message whose language can be told (verdict `none`): a session that
+#     runs on its own for hours writes thousands of assistant, tool and
+#     metadata rows between two human messages, and the recent look alone
+#     read `none` there and let every English reply through. On a 410 MB transcript the whole look takes about 270 ms; the
 #     byte cap bounds the jq pass when user rows are huge (pasted images).
 RL_MAX_BYTES=16777216
 rl_rows_recent() {

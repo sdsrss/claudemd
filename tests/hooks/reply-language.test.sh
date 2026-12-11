@@ -280,7 +280,8 @@ expect_block "L23d a NUL byte in the transcript does not blind the scan" "$(run 
 
 # --- L15: the window ------------------------------------------------------------------
 # Two looks: the newest REPLY_LANGUAGE_WINDOW transcript rows first, exactly
-# as before; only when they hold no human message, the user rows of the whole
+# as before; only when they hold no human message whose language can be told
+# (verdict `none`), the user rows of the whole
 # transcript (newest 16 MiB). A session that runs on its own writes thousands
 # of assistant, tool-result and metadata rows between two human messages.
 ROWS=("$(human "$ZH")")
